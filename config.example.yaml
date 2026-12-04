@@ -1,0 +1,37 @@
+# AEGIS configuration — copy to config.yaml and adjust.
+# Precedence: CLI flags > environment (.env) > this file > built-in defaults.
+
+budgets:
+  task_tokens: 300000        # whole-task token cap (planner + workers)
+  task_turns: 60             # whole-task LLM turn cap
+  intent_tokens: 50000       # per-worker-run token cap
+  intent_turns: 10           # per-worker-run turn cap (tool loop steps)
+
+engine:
+  workers: 1                 # concurrent worker runs (MVP supports 1..N sequentially-safe)
+  max_planner_rounds: 20     # hard stop on planner wake-ups
+  max_intents: 40            # hard stop on intents per task
+  max_tool_calls_per_intent: 25
+
+noise:                       # request pacing against targets (low-and-slow by default)
+  profile: quiet             # quiet=2 rps | balanced=5 rps | aggressive=20 rps (per host)
+  jitter: true
+
+scope:
+  allow_private: false       # permit RFC1918 / localhost targets (needed for local test labs)
+  deny: []                   # patterns always refused, e.g. ["prod.example.com", "10.9.0.0/16"]
+
+tools:
+  external: true             # use nmap/nuclei/httpx/ffuf from PATH when installed
+  request_timeout: 10        # seconds per HTTP request
+  port_scan_limit: 2000      # max ports per scan
+  enum_path_limit: 150       # max paths per directory enumeration
+  max_body_bytes: 524288     # truncate stored response bodies (512 KiB)
+
+approvals:
+  mode: rules                 # auto | rules | interactive
+  # Deny rules: substring match (case-insensitive) against the tool call target/args.
+  deny:
+    - "--rm"
+    - "mkfs"
+    - "shutdown"

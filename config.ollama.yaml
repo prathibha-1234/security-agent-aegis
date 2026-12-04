@@ -1,0 +1,36 @@
+# Fast local-LLM profile (Ollama on a 4 GB GPU).
+# Usage: python -m aegis run ... --config config.ollama.yaml --noise aggressive
+
+budgets:
+  task_tokens: 80000
+  task_turns: 40
+  intent_tokens: 16000
+  intent_turns: 6
+
+engine:
+  workers: 1
+  max_planner_rounds: 6
+  max_intents: 3          # root baseline + at most two model intents
+  max_tool_calls_per_intent: 6
+
+noise:
+  profile: aggressive       # 20 rps per host: local lab only, keep "quiet" for real targets
+  jitter: false
+
+scope:
+  allow_private: true
+  deny: []
+
+tools:
+  external: false
+  request_timeout: 10
+  port_scan_limit: 200
+  enum_path_limit: 20       # 150 paths at 2 rps was ~80s per call
+  max_body_bytes: 262144
+
+approvals:
+  mode: rules
+  deny:
+    - "--rm"
+    - "mkfs"
+    - "shutdown"
