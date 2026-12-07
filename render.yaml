@@ -3,7 +3,7 @@
     name: security-aegis
     runtime: docker
     plan: free
-    autoDeploy: false
+    autoDeploy: true
     healthCheckPath: /healthz
     envVars:
       - key: AEGIS_ADMIN_USER
