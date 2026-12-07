@@ -22,8 +22,10 @@ from .worker import Worker
 
 
 class Engine:
-    def __init__(self, cfg: Config, db: DB, task_id: int, mock: bool = False):
+    def __init__(self, cfg: Config, db: DB, task_id: int, mock: bool = False,
+                 stop_event=None):
         self.cfg, self.db, self.task_id, self.mock = cfg, db, task_id, mock
+        self.stop_event = stop_event
         task = db.task(task_id)
         if not task:
             raise ValueError(f"task {task_id} does not exist")
@@ -46,6 +48,10 @@ class Engine:
         status = "timeout"
 
         while True:
+            if self.stop_event is not None and self.stop_event.is_set():
+                status = "cancelled"
+                db.log(tid, "engine", "stopped: cancellation requested")
+                break
             task = db.task(tid)
             if self.budget.exhausted():
                 status = "budget_exhausted"
@@ -89,6 +95,8 @@ class Engine:
             # claim + execute queued intents (sequential MVP; concurrency-safe DB)
             ran_any = False
             for intent in queued:
+                if self.stop_event is not None and self.stop_event.is_set():
+                    break
                 live = db.node(intent["id"])
                 if not live or live["status"] != "queued":
                     continue

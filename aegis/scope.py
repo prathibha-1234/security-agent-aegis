@@ -31,6 +31,24 @@ def host_of(target: str) -> str:
     return t.lower()
 
 
+def derive_scope(targets: list[str]) -> list[str]:
+    """Turn targets into the narrowest sensible scope patterns.
+
+    A URL with a path becomes a URL prefix; a bare host/IP is used as-is so
+    subdomains of a domain stay in scope.
+    """
+    patterns: list[str] = []
+    for t in targets:
+        host = host_of(t)
+        if not host:
+            continue
+        if "://" in t and t.count("/") > 2:
+            patterns.append(t.rstrip("/"))  # URL prefix
+        elif host not in patterns:
+            patterns.append(host)
+    return patterns
+
+
 class Scope:
     def __init__(self, cfg: ScopeCfg, patterns: list[str] | None = None):
         self.cfg = cfg

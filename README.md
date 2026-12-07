@@ -86,6 +86,49 @@ The demo should find reflected XSS, error-based SQLi signal, open redirect, expo
 `.env`/`.git/HEAD`/backups, an unauthenticated admin path and missing security headers —
 each with captured HTTP evidence.
 
+## Live dashboard
+
+AEGIS ships a dependency-free web dashboard (stdlib HTTP server + SSE) that reads the same
+SQLite database as the CLI. A run started in one terminal streams into the browser live.
+
+```powershell
+# read-only monitor of everything already in data/aegis.db
+python -m aegis dashboard --open
+
+# also allow starting / stopping scans from the browser
+python -m aegis dashboard --allow-launch --open
+```
+
+Open `http://127.0.0.1:8787`. The dashboard shows:
+
+- run list with live status, finding counts and target selectors
+- KPI strip: status, findings, critical/high split, assets, intents, tokens and LLM calls
+- findings as severity-ranked cards; click one for CWE, proof-of-exploitability,
+  recommendation and the captured HTTP request/response evidence
+- auto-following activity stream (SSE), assets table and an exploration graph
+  (goal → intent → fact / finding, dashed anchors to assets)
+- optional "New scan" modal with target, goal, pacing, private-target and mock controls
+
+Safety defaults: binds to `127.0.0.1`, scans cannot be launched unless you pass
+`--allow-launch`, and `--allow-launch` uses the same scope gate, approval rules and budgets
+as the CLI.
+
+For a resume/demo deployment (read-only, safe to share behind HTTPS):
+
+```powershell
+# 1) make a sanitized demo DB copy (contains only the runs you want to show)
+copy data\aegis.db data\demo.db
+
+# 2) serve it read-only with an access token
+python -m aegis dashboard --demo-db data/demo.db --read-only --auth-token "LONG_RANDOM_TOKEN" --host 127.0.0.1 --port 8787
+```
+
+Auth notes: `--auth-token` protects pages, API and the SSE stream (login sets an HttpOnly
+session cookie). Use a long random token. Put the server behind HTTPS (reverse proxy or a
+trusted tunnel) before exposing it outside localhost; the cookie is marked `Secure`
+automatically for non-loopback binds (or pass `--secure-cookie`). Non-loopback +
+`--allow-launch` is refused unless you also pass `--allow-public-launch`.
+
 ## Real LLM run
 
 ```powershell
@@ -163,6 +206,7 @@ The validated local run is task #14 (status `done`, 11 findings, including expos
 | `python -m aegis status ID` | Graph overview for a task |
 | `python -m aegis report ID [-o FILE] [--json]` | Markdown report or full JSON export |
 | `python -m aegis graph ID` | Mermaid diagram of the exploration graph |
+| `python -m aegis dashboard [--allow-launch] [--open] [--port 8787]` | Serve the live web dashboard |
 | `python -m aegis tools` | List built-in tools and their parameters |
 
 Useful `run` flags: `--scope` (repeatable in-scope pattern), `--allow-private`, `--mock`,
@@ -213,8 +257,9 @@ params=..., required=...)` and import it in `aegis/tools/__init__.py`.
 python -m unittest discover -s tests -v
 ```
 
-12 tests total: 10 unit tests, 1 end-to-end offline campaign against the local lab,
-and 1 integration test for the real LLM code path (local fake `/chat/completions` server).
+23 tests total: 10 unit tests, 1 end-to-end offline campaign against the local lab,
+1 integration test for the real LLM code path (local fake `/chat/completions` server),
+and 11 dashboard API tests (snapshot, activity deltas, evidence, graph, launch gate).
 The unit tests include the deterministic evidence-to-finding augmentation used by local models.
 
 ---
@@ -226,18 +271,19 @@ aegis/
   aegis/
     cli.py        __main__.py    config.py     db.py       scope.py
     guard.py      llm.py         planner.py    worker.py   engine.py
-    mock.py       report.py      prompts/      tools/
+    mock.py       report.py      dashboard.py  prompts/    tools/
+    web/                         # dashboard UI (index.html, app.js, styles.css)
   examples/vulnerable_app.py     # safe local test lab
   models/Modelfile.qwen3b        # 16k-context Ollama model for local runs
-  tests/                         # unit + integration tests
+  tests/                         # unit + integration + dashboard tests
   config.example.yaml  config.ollama.yaml  .env.example  requirements.txt
 data/                            # SQLite DB, task workspaces, reports (gitignored)
 ```
 
 ## Roadmap
 
-Concurrent workers, web dashboard, MITM/browser traffic capture, finding retest loop,
-MCP/skills integration, SARIF/CVE enrichment, PostgreSQL backend.
+Concurrent workers, MITM/browser traffic capture, finding retest loop, MCP/skills
+integration, SARIF/CVE enrichment, PostgreSQL backend, multi-user dashboard auth.
 
 ## License / attribution
 

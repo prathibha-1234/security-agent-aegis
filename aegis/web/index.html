@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AEGIS · Live Security Operations</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%2338bdf8' d='M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Zm0 2.2 6 2.2v4.6c0 4-2.5 7.5-6 8.9-3.5-1.4-6-4.9-6-8.9V6.4l6-2.2Z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="none" stroke="currentColor" stroke-width="1.4"/>
+        <path d="M8.4 12.2l2.4 2.4 4.8-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div class="brand-text">
+        <h1>AEGIS</h1>
+        <span>live security operations</span>
+      </div>
+    </div>
+
+    <button id="new-scan" class="btn primary block" hidden>+ New scan</button>
+
+    <div class="rail-label"><span>Runs</span><span id="task-count">0</span></div>
+    <div id="task-list" class="task-list"></div>
+
+    <div class="rail-foot">
+      <div class="conn"><span id="conn-dot" class="dot"></span><span id="conn-text">connecting…</span></div>
+      <div class="rail-meta" id="rail-meta"></div>
+      <button id="logout" class="btn ghost block" hidden>Sign out</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-title">
+        <div class="eyebrow">TASK <span id="task-id">—</span></div>
+        <h2 id="task-title">Select a run</h2>
+        <div class="targets" id="task-targets"></div>
+      </div>
+      <div class="top-actions">
+        <span id="status-pill" class="pill muted">idle</span>
+        <button id="refresh" class="btn ghost" title="Force refresh">Refresh</button>
+        <button id="cancel" class="btn danger" hidden>Stop run</button>
+      </div>
+    </header>
+
+    <section class="kpis" id="kpis" aria-label="Key metrics"></section>
+
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="findings" class="active">Findings <em id="tab-findings-count"></em></button>
+      <button role="tab" data-tab="activity">Activity</button>
+      <button role="tab" data-tab="assets">Assets <em id="tab-assets-count"></em></button>
+      <button role="tab" data-tab="graph">Graph</button>
+    </nav>
+
+    <section class="panels">
+      <div id="panel-findings" class="panel active" role="tabpanel">
+        <div class="panel-head">
+          <h3>Findings</h3>
+          <input id="finding-filter" class="filter" type="search" placeholder="Filter by title, CWE, severity…">
+        </div>
+        <div id="findings-list" class="findings"></div>
+        <div id="findings-empty" class="empty" hidden>
+          <div class="empty-icon">◈</div>
+          <p>No findings for this run yet.</p>
+          <p class="dim">Evidence-backed findings appear here the moment a worker proves one.</p>
+        </div>
+      </div>
+
+      <div id="panel-activity" class="panel" role="tabpanel">
+        <div class="panel-head">
+          <h3>Activity stream</h3>
+          <label class="toggle"><input id="follow" type="checkbox" checked> Follow live</label>
+        </div>
+        <div id="activity-list" class="feed"></div>
+      </div>
+
+      <div id="panel-assets" class="panel" role="tabpanel">
+        <div class="panel-head"><h3>Discovered assets</h3></div>
+        <div id="assets-table" class="assets"></div>
+      </div>
+
+      <div id="panel-graph" class="panel" role="tabpanel">
+        <div class="panel-head">
+          <h3>Exploration graph</h3>
+          <span class="hint">goal → intent → fact / finding · dashed = anchor to asset</span>
+        </div>
+        <div id="graph-wrap" class="graph-wrap"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Finding detail drawer -->
+<div id="drawer" class="drawer" hidden aria-hidden="true">
+  <div class="drawer-scrim" data-close-drawer></div>
+  <aside class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <header class="drawer-head">
+      <div>
+        <div id="drawer-sev" class="pill muted">info</div>
+        <h3 id="drawer-title">Finding</h3>
+      </div>
+      <button class="icon-btn" data-close-drawer aria-label="Close">✕</button>
+    </header>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+</div>
+
+<!-- New scan modal -->
+<div id="scan-modal" class="modal" hidden aria-hidden="true">
+  <div class="modal-scrim" data-close-modal></div>
+  <form id="scan-form" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="scan-title">
+    <header class="modal-head">
+      <div>
+        <div class="eyebrow">NEW OPERATION</div>
+        <h3 id="scan-title">Start a security run</h3>
+      </div>
+      <button type="button" class="icon-btn" data-close-modal aria-label="Close">✕</button>
+    </header>
+
+    <label class="field">
+      <span>Targets <small>one per line or comma separated</small></span>
+      <textarea id="scan-targets" rows="3" placeholder="http://127.0.0.1:8099"></textarea>
+    </label>
+
+    <label class="field">
+      <span>Goal <small>optional — defaults to full surface + exploit proof</small></span>
+      <input id="scan-goal" type="text" placeholder="Find and evidence exploitable vulnerabilities">
+    </label>
+
+    <div class="grid-2">
+      <label class="field">
+        <span>Pacing</span>
+        <select id="scan-noise">
+          <option value="quiet">quiet · 2 rps</option>
+          <option value="balanced">balanced · 5 rps</option>
+          <option value="off">off · no pacing</option>
+          <option value="aggressive">aggressive · 20 rps (lab only)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Model override <small>optional</small></span>
+        <input id="scan-model" type="text" placeholder="">
+      </label>
+    </div>
+
+    <div class="checks">
+      <label class="check"><input id="scan-private" type="checkbox"> Allow private / loopback targets</label>
+      <label class="check"><input id="scan-mock" type="checkbox"> Offline mock (no LLM calls)</label>
+    </div>
+
+    <p class="notice">Only scan systems you own or have written permission to test. Scope is enforced fail-closed.</p>
+    <div id="scan-error" class="form-error" hidden></div>
+
+    <footer class="modal-foot">
+      <button type="button" class="btn ghost" data-close-modal>Cancel</button>
+      <button type="submit" class="btn primary" id="scan-submit">Start run</button>
+    </footer>
+  </form>
+</div>
+
+<div id="toasts" class="toasts"></div>
+<script src="/app.js"></script>
+</body>
+</html>
