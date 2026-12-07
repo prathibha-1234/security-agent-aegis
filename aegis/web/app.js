@@ -165,10 +165,11 @@ async function init() {
 
 function applyInfo() {
   const info = state.info || {};
-  $('#new-scan').hidden = !info.launch_enabled;
+  const canAdmin = info.role === 'admin';
+  $('#new-scan').hidden = !info.launch_enabled || !canAdmin;
   const mode = info.read_only ? 'read-only' : (info.launch_enabled ? 'launch enabled' : 'monitor');
-  const auth = info.auth_required ? ' · auth' : '';
-  $('#rail-meta').textContent = `${mode}${auth} · ${info.mock ? 'mock' : 'llm'}`;
+  const auth = info.auth_required ? ` | ${info.role || 'auth'}${info.user ? ': ' + info.user : ''}` : '';
+  $('#rail-meta').textContent = `${mode}${auth} | ${info.mock ? 'mock' : 'llm'}`;
   $('#logout').hidden = !info.auth_required;
   $('#scan-model').placeholder = info.model || '';
   $('#scan-private').checked = !!info.allow_private;

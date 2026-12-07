@@ -6,7 +6,11 @@
     autoDeploy: false
     healthCheckPath: /healthz
     envVars:
-      - key: AEGIS_DEMO_USER
+      - key: AEGIS_ADMIN_USER
         value: testing@123567
-      - key: AEGIS_DEMO_PASSWORD
+      - key: AEGIS_ADMIN_PASSWORD
         value: ASBNHF
+      - key: AEGIS_VIEWER_USER
+        value: viewer
+      - key: AEGIS_VIEWER_PASSWORD
+        value: viewer123

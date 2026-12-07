@@ -35,19 +35,36 @@ class Dashboard:
         auth_password: str | None = None,
         db_path: Path | None = None,
         read_only: bool = False,
+        users: dict[str, dict] | None = None,
     ):
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
         self.cfg = cfg
         self.auth_token = (auth_token or "").strip() or None
+        # users: {username: {"password": str, "role": "admin"|"viewer"}}
+        self.users: dict[str, dict] = {}
+        if users:
+            for name, spec in users.items():
+                if not name:
+                    continue
+                pw = str((spec or {}).get("password") or "")
+                role = str((spec or {}).get("role") or "viewer").lower()
+                if role not in ("admin", "viewer"):
+                    role = "viewer"
+                if pw:
+                    self.users[str(name)] = {"password": pw, "role": role}
+        # backward compat: single auth_user/auth_password is treated as admin
         self.auth_user = (auth_user or "") or None
         self.auth_password = (auth_password or "") or None
         if bool(self.auth_user) != bool(self.auth_password):
             raise ValueError("auth_user and auth_password must be provided together")
+        if self.auth_user and self.auth_password:
+            self.users.setdefault(self.auth_user, {"password": self.auth_password, "role": "admin"})
         self.read_only = bool(read_only)
         self.allow_launch = bool(allow_launch) and not self.read_only
         self.db_path = Path(db_path) if db_path is not None else (Path(cfg.data_dir) / "aegis.db")
         self.db = DB(self.db_path)
-        self.sessions: dict[str, float] = {}
+        # sessions: sid -> {"ts": float, "role": str, "user": str}
+        self.sessions: dict[str, dict] = {}
         self._sessions_lock = threading.Lock()
         self._session_ttl = 12 * 60 * 60
 
@@ -56,31 +73,34 @@ class Dashboard:
 
     @property
     def auth_required(self) -> bool:
-        return bool(self.auth_token or self.auth_user)
+        return bool(self.auth_token or self.users)
 
     def _prune_sessions(self) -> None:
         cutoff = _now() - self._session_ttl
-        stale = [sid for sid, ts in self.sessions.items() if ts < cutoff]
+        stale = [sid for sid, s in self.sessions.items() if float((s or {}).get("ts", 0)) < cutoff]
         for sid in stale:
             self.sessions.pop(sid, None)
 
-    def issue_session(self) -> str:
+    def issue_session(self, role: str = "viewer", user: str = "") -> str:
         sid = secrets.token_urlsafe(24)
         with self._sessions_lock:
             self._prune_sessions()
-            self.sessions[sid] = _now()
+            self.sessions[sid] = {"ts": _now(), "role": role, "user": user}
         return sid
 
-    def check_session(self, sid: str | None) -> bool:
+    def session_info(self, sid: str | None) -> dict | None:
         if not sid:
-            return False
+            return None
         with self._sessions_lock:
             self._prune_sessions()
-            ts = self.sessions.get(sid)
-            if ts is None:
-                return False
-            self.sessions[sid] = _now()
-            return True
+            s = self.sessions.get(sid)
+            if not s:
+                return None
+            s["ts"] = _now()
+            return dict(s)
+
+    def check_session(self, sid: str | None) -> bool:
+        return self.session_info(sid) is not None
 
     def revoke_session(self, sid: str | None) -> None:
         if not sid:
@@ -93,13 +113,19 @@ class Dashboard:
             return False
         return hmac.compare_digest(token, self.auth_token)
 
+    def authenticate_user(self, username: str | None, password: str | None) -> dict | None:
+        uname = str(username or "")
+        pw = str(password or "")
+        spec = self.users.get(uname)
+        if not spec:
+            return None
+        if not hmac.compare_digest(pw, str(spec.get("password") or "")):
+            return None
+        return {"user": uname, "role": str(spec.get("role") or "viewer")}
+
     def check_password(self, username: str | None, password: str | None) -> bool:
-        if not self.auth_user or not self.auth_password:
-            return False
-        return (
-            hmac.compare_digest(str(username or ""), self.auth_user)
-            and hmac.compare_digest(str(password or ""), self.auth_password)
-        )
+        # backward compat
+        return self.authenticate_user(username, password) is not None
 
     def info(self) -> dict:
         return {
@@ -348,21 +374,36 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return auth[7:].strip()
         return None
 
-    def _authed(self) -> bool:
+    def _auth_ctx(self) -> dict | None:
         app = self.app
         if not app.auth_required:
-            return True
+            return {"role": "admin", "user": "local"}
         if app.check_token(self._bearer()):
-            return True
-        if app.check_session(self._cookie("aegis_session")):
-            return True
-        return False
+            return {"role": "admin", "user": "token"}
+        sess = app.session_info(self._cookie("aegis_session"))
+        if sess:
+            return {"role": sess.get("role", "viewer"), "user": sess.get("user", "")}
+        return None
+
+    def _authed(self) -> bool:
+        return self._auth_ctx() is not None
 
     def _require_api_auth(self) -> bool:
-        if self._authed():
+        ctx = self._auth_ctx()
+        if ctx:
+            self._auth = ctx
             return True
         self._json(401, {"error": "authentication required"})
         return False
+
+    def _require_admin(self) -> bool:
+        if not self._require_api_auth():
+            return False
+        ctx = getattr(self, "_auth", None) or {"role": "viewer"}
+        if ctx.get("role") != "admin":
+            self._json(403, {"error": "admin access required"})
+            return False
+        return True
 
     def _serve_static(self, name: str) -> None:
         web_dir = Path(__file__).resolve().parent / "web"
@@ -403,7 +444,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if path == "/api/info":
             if not self._require_api_auth():
                 return
-            return self._json(200, app.info())
+            info = app.info()
+            ctx = getattr(self, "_auth", None) or {}
+            info["role"] = ctx.get("role", "viewer")
+            info["user"] = ctx.get("user", "")
+            return self._json(200, info)
 
         if path == "/api/tasks":
             if not self._require_api_auth():
@@ -472,15 +517,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
             token = body.get("token")
             username = body.get("username")
             password = body.get("password")
+            role = "viewer"
+            user = ""
             ok = False
             if token is not None and app.auth_token:
                 ok = app.check_token(str(token))
-            if not ok and (username is not None or password is not None) and app.auth_user:
-                ok = app.check_password(str(username or ""), str(password or ""))
+                if ok:
+                    role = "admin"
+                    user = "token"
+            if not ok and (username is not None or password is not None) and app.users:
+                auth = app.authenticate_user(str(username or ""), str(password or ""))
+                if auth:
+                    ok = True
+                    role = auth.get("role", "viewer")
+                    user = auth.get("user", "")
             if not ok:
                 return self._json(401, {"error": "invalid token or credentials"})
-            sid = app.issue_session()
-            return self._json(200, {"ok": True}, headers={"Set-Cookie": f"aegis_session={sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200"})
+            sid = app.issue_session(role=role, user=user)
+            return self._json(200, {"ok": True, "role": role, "user": user}, headers={"Set-Cookie": f"aegis_session={sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200"})
 
         if path == "/api/logout":
             app.revoke_session(self._cookie("aegis_session"))
@@ -490,8 +544,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/tasks":
+            if not self._require_admin():
+                return
             return self._json(403, {"error": "scan launch is disabled on this dashboard"})
         if path.startswith("/api/tasks/") and path.endswith("/cancel"):
+            if not self._require_admin():
+                return
             return self._json(403, {"error": "scan launch is disabled on this dashboard"})
 
         return self._json(404, {"error": "not found"})
@@ -574,9 +632,25 @@ def serve(
     db_path: Path | None = None,
     read_only: bool = False,
     allow_public_launch: bool = False,
+    admin_user: str | None = None,
+    admin_password: str | None = None,
+    viewer_user: str | None = None,
+    viewer_password: str | None = None,
 ) -> int:
-    if bool(auth_user) != bool(auth_password):
-        raise ValueError("auth_user and auth_password must be provided together")
+    # backward compat: --auth-user/--auth-password means admin
+    if auth_user and not admin_user:
+        admin_user = auth_user
+        admin_password = auth_password
+    if bool(admin_user) != bool(admin_password):
+        raise ValueError("admin_user and admin_password must be provided together")
+    if bool(viewer_user) != bool(viewer_password):
+        raise ValueError("viewer_user and viewer_password must be provided together")
+
+    users: dict[str, dict] = {}
+    if admin_user and admin_password:
+        users[admin_user] = {"password": admin_password, "role": "admin"}
+    if viewer_user and viewer_password:
+        users[viewer_user] = {"password": viewer_password, "role": "viewer"}
 
     loopback = host in ("127.0.0.1", "localhost", "::1")
     if allow_launch and not loopback and not allow_public_launch:
@@ -587,8 +661,7 @@ def serve(
         cfg,
         allow_launch=allow_launch,
         auth_token=auth_token,
-        auth_user=auth_user,
-        auth_password=auth_password,
+        users=users,
         db_path=db_path,
         read_only=read_only,
     )
@@ -600,7 +673,15 @@ def serve(
     print(f"  AEGIS dashboard  ->  {url}")
     print(f"  database         ->  {app.db_path}")
     print(f"  mode             ->  {'read-only' if app.read_only else 'live'}")
-    print(f"  auth             ->  {'username/password' if auth_user else ('token' if auth_token else 'disabled')}")
+    auth_modes = []
+    if app.users:
+        auth_modes.append("username/password")
+    if auth_token:
+        auth_modes.append("token")
+    print(f"  auth             ->  {', '.join(auth_modes) if auth_modes else 'disabled'}")
+    if app.users:
+        roles = ", ".join([f"{u}({v.get('role')})" for u, v in app.users.items()])
+        print(f"  users            ->  {roles}")
     print(f"  launch scans     ->  {'enabled' if app.allow_launch else 'disabled'}")
     if not loopback and not app.auth_required:
         print("  [warn] bound beyond loopback without auth — use --auth-user/--auth-token")

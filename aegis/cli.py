@@ -20,8 +20,12 @@ def _build_parser() -> argparse.ArgumentParser:
     dash.add_argument("--allow-launch", action="store_true", help="Allow launching scans from dashboard")
     dash.add_argument("--allow-public-launch", action="store_true", help="DANGEROUS: allow launch on non-loopback host")
     dash.add_argument("--auth-token", default=None, help="Bearer/session token required for dashboard access")
-    dash.add_argument("--auth-user", default=None, help="Username for dashboard login")
-    dash.add_argument("--auth-password", default=None, help="Password for dashboard login")
+    dash.add_argument("--auth-user", default=None, help="Admin username for dashboard login (backward compat)")
+    dash.add_argument("--auth-password", default=None, help="Admin password for dashboard login (backward compat)")
+    dash.add_argument("--admin-user", default=None, help="Admin username (can run/manage scans)")
+    dash.add_argument("--admin-password", default=None, help="Admin password")
+    dash.add_argument("--viewer-user", default=None, help="Viewer username (read-only access)")
+    dash.add_argument("--viewer-password", default=None, help="Viewer password")
     dash.add_argument("--db", dest="db_path", default=None, help="Path to aegis.db")
     dash.add_argument("--demo-db", dest="demo_db", default=None, help="Path to sanitized demo aegis.db (implies read-only)")
     dash.add_argument("--read-only", action="store_true", help="Disable scan launch and mutating actions")
@@ -60,6 +64,10 @@ def main(argv: list[str] | None = None) -> int:
             auth_token=args.auth_token,
             auth_user=args.auth_user,
             auth_password=args.auth_password,
+            admin_user=args.admin_user,
+            admin_password=args.admin_password,
+            viewer_user=args.viewer_user,
+            viewer_password=args.viewer_password,
             db_path=Path(db_path) if db_path else None,
             read_only=read_only,
             allow_public_launch=bool(args.allow_public_launch),
