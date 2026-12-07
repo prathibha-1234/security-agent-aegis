@@ -10,14 +10,15 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY aegis ./aegis
 COPY demo ./demo
 
-# Demo credentials can be overridden via env vars.
-# Backward compat: AEGIS_DEMO_USER/PASSWORD maps to admin.
+# Credentials (override in Render env vars)
 ENV AEGIS_ADMIN_USER=testing@123567
 ENV AEGIS_ADMIN_PASSWORD=ASBNHF
 ENV AEGIS_VIEWER_USER=viewer
 ENV AEGIS_VIEWER_PASSWORD=viewer123
+# Set to 1 to disable scan launch (viewer-only demo mode)
+ENV AEGIS_READ_ONLY=0
 ENV PORT=8788
 
 EXPOSE 8788
 
-CMD ["sh", "-c", "python -m aegis dashboard --demo-db demo/demo.db --read-only --admin-user \"$AEGIS_ADMIN_USER\" --admin-password \"$AEGIS_ADMIN_PASSWORD\" --viewer-user \"$AEGIS_VIEWER_USER\" --viewer-password \"$AEGIS_VIEWER_PASSWORD\" --host 0.0.0.0 --port ${PORT:-8788}"]
+CMD ["sh", "-c", "if [ \"$AEGIS_READ_ONLY\" = \"1\" ]; then RO='--read-only'; LAUNCH=''; else RO=''; LAUNCH='--allow-launch --allow-public-launch'; fi; python -m aegis dashboard --db demo/demo.db $RO $LAUNCH --admin-user \"$AEGIS_ADMIN_USER\" --admin-password \"$AEGIS_ADMIN_PASSWORD\" --viewer-user \"$AEGIS_VIEWER_USER\" --viewer-password \"$AEGIS_VIEWER_PASSWORD\" --host 0.0.0.0 --port ${PORT:-8788}"]

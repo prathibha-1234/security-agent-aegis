@@ -337,7 +337,8 @@ function renderHeader(snap) {
     $('#task-targets').append(el('span', { text: t.goal.length > 90 ? t.goal.slice(0, 90) + '…' : t.goal, title: t.goal }));
   }
   setStatusPill(t.status);
-  $('#cancel').hidden = !t.running_here;
+  const canAdmin = (state.info && state.info.role === 'admin');
+  $('#cancel').hidden = !t.running_here || !canAdmin;
   document.title = `AEGIS · #${t.id} ${t.name}`;
 }
 

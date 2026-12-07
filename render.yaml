@@ -14,3 +14,5 @@
         value: viewer
       - key: AEGIS_VIEWER_PASSWORD
         value: viewer123
+      - key: AEGIS_READ_ONLY
+        value: "0"

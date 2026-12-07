@@ -71,6 +71,91 @@ class Dashboard:
     def close(self) -> None:
         self.db.close()
 
+    # -------------------------------------------------------------- launch/cancel
+    def _running(self) -> dict[int, dict]:
+        if not hasattr(self, "_runs"):
+            self._runs = {}
+        return self._runs
+
+    def launch_task(self, payload: dict) -> dict:
+        if self.read_only or not self.allow_launch:
+            raise PermissionError("scan launch is disabled on this dashboard")
+        targets = payload.get("targets") or []
+        if isinstance(targets, str):
+            targets = [t.strip() for t in targets.replace(",", "\n").splitlines() if t.strip()]
+        targets = [str(t).strip() for t in targets if str(t).strip()]
+        if not targets:
+            raise ValueError("at least one target is required")
+
+        goal = str(payload.get("goal") or "Assess the target for security issues with evidence").strip()
+        noise = str(payload.get("noise") or self.cfg.noise.profile or "quiet")
+        model = str(payload.get("model") or self.cfg.llm.model or "").strip() or self.cfg.llm.model
+        allow_private = bool(payload.get("allow_private", self.cfg.scope.allow_private))
+        mock = bool(payload.get("mock", self.cfg.mock))
+
+        # build a per-run config (shallow copy)
+        import copy
+        cfg = copy.deepcopy(self.cfg)
+        cfg.noise.profile = noise
+        cfg.scope.allow_private = allow_private
+        cfg.mock = mock
+        if model:
+            cfg.llm.model = model
+
+        # scope defaults to target hosts
+        from urllib.parse import urlparse
+        scope = []
+        for t in targets:
+            try:
+                u = urlparse(t if "://" in t else "http://" + t)
+                host = u.hostname or t
+                if host:
+                    scope.append(host)
+            except Exception:
+                scope.append(t)
+        if not scope:
+            scope = targets[:]
+
+        name = targets[0]
+        task_id = self.db.create_task(name=name, goal=goal, targets=targets, scope=scope)
+        self.db.update_task(task_id, status="queued")
+        self.db.log(task_id, "dashboard", f"scan queued: targets={targets} mock={mock} noise={noise}")
+
+        stop_event = threading.Event()
+        rec = {"thread": None, "stop_event": stop_event}
+        self._running()[task_id] = rec
+
+        def _run():
+            try:
+                from .engine import Engine
+                eng = Engine(cfg, self.db, task_id, mock=mock, stop_event=stop_event)
+                eng.run()
+            except Exception as exc:
+                try:
+                    self.db.update_task(task_id, status="failed")
+                    self.db.log(task_id, "engine", f"dashboard launch failed: {type(exc).__name__}: {exc}")
+                except Exception:
+                    pass
+            finally:
+                self._running().pop(task_id, None)
+
+        th = threading.Thread(target=_run, daemon=True, name=f"aegis-task-{task_id}")
+        rec["thread"] = th
+        th.start()
+        return {"task_id": task_id}
+
+    def cancel_task(self, task_id: int) -> dict:
+        if self.read_only:
+            raise PermissionError("read-only dashboard")
+        rec = self._running().get(task_id)
+        if not rec:
+            # best effort: mark cancel requested in logs
+            self.db.log(task_id, "dashboard", "cancel requested (no active runner)")
+            return {"ok": True, "running": False}
+        rec["stop_event"].set()
+        self.db.log(task_id, "dashboard", "cancel requested")
+        return {"ok": True, "running": True}
+
     @property
     def auth_required(self) -> bool:
         return bool(self.auth_token or self.users)
@@ -546,11 +631,29 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if path == "/api/tasks":
             if not self._require_admin():
                 return
-            return self._json(403, {"error": "scan launch is disabled on this dashboard"})
+            try:
+                result = app.launch_task(body)
+                return self._json(200, result)
+            except PermissionError as e:
+                return self._json(403, {"error": str(e)})
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+            except Exception as e:
+                return self._json(500, {"error": f"failed to start scan: {e}"})
         if path.startswith("/api/tasks/") and path.endswith("/cancel"):
             if not self._require_admin():
                 return
-            return self._json(403, {"error": "scan launch is disabled on this dashboard"})
+            try:
+                parts = [p for p in path.split("/") if p]
+                tid = int(parts[2])
+            except Exception:
+                return self._json(400, {"error": "bad task id"})
+            try:
+                return self._json(200, app.cancel_task(tid))
+            except PermissionError as e:
+                return self._json(403, {"error": str(e)})
+            except Exception as e:
+                return self._json(500, {"error": str(e)})
 
         return self._json(404, {"error": "not found"})
 
