@@ -15,7 +15,7 @@ ENV AEGIS_ADMIN_USER=testing@123567
 ENV AEGIS_ADMIN_PASSWORD=ASBNHF
 ENV AEGIS_VIEWER_USER=viewer
 ENV AEGIS_VIEWER_PASSWORD=viewer123
-# Set to 1 to disable scan launch (viewer-only demo mode)
+# Set to 1 to disable scan launch (viewer-only demo mode). Updated.
 ENV AEGIS_READ_ONLY=0
 ENV PORT=8788
 
