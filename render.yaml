@@ -1,0 +1,12 @@
+﻿services:
+  - type: web
+    name: security-aegis
+    runtime: docker
+    plan: free
+    autoDeploy: false
+    healthCheckPath: /healthz
+    envVars:
+      - key: AEGIS_DEMO_USER
+        value: testing@123567
+      - key: AEGIS_DEMO_PASSWORD
+        value: ASBNHF
